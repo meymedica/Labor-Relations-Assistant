@@ -12,6 +12,9 @@ output/
 #игнорируем системный мусор питона
 _pycache_/
 *.pyc
+/Материалы/
+/chroma/
+.env
 =======
 # Byte-compiled / optimized / DLL files
 __pycache__/
