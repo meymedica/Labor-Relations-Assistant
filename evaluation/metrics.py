@@ -1,7 +1,12 @@
+#Я старалась очень красиво называть переменные
+
+from Selecter import search_legal_docs
+from app.agents.consultant import get_consultant_response
 import json
 import time
 
-#Ниже это нужные показатели
+
+#Ниже значения показателей, которые необходимо достичь
 TARGET_PRECISION = 90.0
 TARGET_RECALL = 85.0  
 TARGET_MAX_TIME = 20.0 
@@ -9,21 +14,16 @@ TARGET_MAX_STEPS = 6
 TARGET_CSAT = 4.5     
 TARGET_RESOLUTION = 80.0 
 
-#Ниже заглушки ( у меня нет доступа к rag-агенту Т-Т )
-def mock_rag_search(user_message):
-    """ЗДЕСЬ ИМИТАЦИЯ ПОИСКА СТАТЕЙ, ВЫВОДИТ МАССИВ"""
-    return ["tk_rf:136", "tk_rf:140", "tk_rf:236"]
+#ФУНКЦИЯ НИЖЕ НЕ БУДЕТ РАБОТАТЬ ПОКА АГЕНТ НЕ НАЧНЕТ ВОЗВРАЩАТЬ МАССИВ ИЗ НЕСКОЛЬКИХ СТАТЕЙ (не забудь пж поправить)
+def rag_search(user_message):
+    """Это функция для получения списка статей, которые выдал агент. Возвращает в виде массива."""
+    result = search_legal_docs(user_message, n_results=5)
+    if isinstance(result, dict) and "metadata" in result:
+        source_id = result["metadata"].get("article_id") or result["metadata"].get("source")
+        return [source_id] if source_id else []
+    return []
 
-def mock_bot_generation(user_message):
-    """ЗДЕСЬ ИМИТАЦИЯ ИТОГОВОГО ОТВЕТА И КОЛИЧЕСТВО ШАГОВ В ДИАЛОГЕ"""
-    time.sleep(10)
-    return {
-        "final_answer": "Вам обязаны выплатить расчет в день увольнения согласно Статье 140 ТК РФ.",
-        "cited_sources": ["tk_rf:140"], 
-        "dialog_steps": 3,                     
-        "is_resolved": True
-    }
-
+#Это заглушка фидбэка
 def mock_user_feedback():
     """ИМИТАЦИЯ ОЦЕНКИ ПОЛЬЗОВАТЕЛЯ (поставьте 5 пжшки)"""
     return 4.8 
@@ -50,7 +50,7 @@ def run_evaluation(filepath="evaluation/cases.jsonl"):
             expected_sources = set(case.get("expected_sources", []))
             
             # Измерение полноты ответа
-            retrieved_sources = set(mock_rag_search(query))
+            retrieved_sources = set(rag_search(query))
             found_expected = expected_sources.intersection(retrieved_sources)
             
             case_recall = len(found_expected) / len(expected_sources) if expected_sources else 0.0
@@ -58,12 +58,12 @@ def run_evaluation(filepath="evaluation/cases.jsonl"):
             
             # Измерение скорости и количсетва шагов
             start_time = time.time()
-            bot_response = mock_bot_generation(query)
+            bot_response = get_consultant_response(query)
             end_time = time.time()
             
             generation_time = end_time - start_time
             sum_generation_time += generation_time
-            sum_steps += bot_response["dialog_steps"]
+            sum_steps += 1                                     #единичку заменим потом bot_response["dialog_steps"], пока считаем один кейс один ответ
             
             # Измерение точности ответа
             cited_in_text = set(bot_response["cited_sources"])
@@ -75,7 +75,7 @@ def run_evaluation(filepath="evaluation/cases.jsonl"):
             sum_precision += case_precision
             
             # Измерение удовлетворенности
-            if bot_response["is_resolved"]:
+            if bot_response and not bot_response.startswith("Пока я не могу"):
                 resolved_cases_count += 1
             sum_csat += mock_user_feedback()
             
@@ -85,7 +85,7 @@ def run_evaluation(filepath="evaluation/cases.jsonl"):
         print("Программа не обнаружила тесты.\n")
         return
 
-    #Переводим в проценты
+    #Считаем среднее и переводим в проценты
     avg_precision = (sum_precision / total_cases) * 100
     avg_recall = (sum_recall / total_cases) * 100
     avg_time = sum_generation_time / total_cases
