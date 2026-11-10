@@ -26,7 +26,7 @@ def rag_search(user_message):
 #Это заглушка фидбэка
 def mock_user_feedback():
     """ИМИТАЦИЯ ОЦЕНКИ ПОЛЬЗОВАТЕЛЯ (поставьте 5 пжшки)"""
-    return 4.8 
+    return 4
 
 
 def run_evaluation(filepath="evaluation/cases.jsonl"):
