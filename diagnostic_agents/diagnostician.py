@@ -1,11 +1,9 @@
-"""Диагностический модуль: определяет категорию конфликта,
-извлекает факты, находит недостающее и формирует уточняющие вопросы.
-"""
+"""Диагностический модуль."""
 from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from diagnostic_agents.prompts import (
     CLASSIFY_SYSTEM_PROMPT,
@@ -19,13 +17,20 @@ logger = logging.getLogger(__name__)
 LLMJson = Callable[[str, str], Dict[str, Any]]
 
 
-def diagnose(user_message: str, llm_json: LLMJson) -> DiagnosisResult:
+def diagnose(
+    user_message: str, 
+    llm_json: LLMJson, 
+    known_facts: Optional[CaseFacts] = None
+) -> DiagnosisResult:
     text = (user_message or "").strip()
     if not text:
         return DiagnosisResult(
             warnings=["Пустой запрос: уточните ситуацию."],
             questions=["Опишите, что случилось с работодателем."],
         )
+
+    if known_facts is None:
+        known_facts = CaseFacts()
 
     candidates = _classify(text, llm_json)
     if not candidates:
@@ -37,15 +42,18 @@ def diagnose(user_message: str, llm_json: LLMJson) -> DiagnosisResult:
         )
 
     primary = candidates[0]
-    facts = _extract_facts(text, primary, llm_json)
-    missing = _detect_missing(primary, facts)
+    
+    new_facts = _extract_facts(text, primary, llm_json)
+    merged_facts = _merge_facts(known_facts, new_facts)
+    
+    missing = _detect_missing(primary, merged_facts)
     questions = _build_questions(missing)
-    warnings = _detect_contradictions(facts, primary, candidates)
+    warnings = _detect_contradictions(merged_facts, primary, candidates)
 
     return DiagnosisResult(
         conflict_type=primary,
         conflict_candidates=candidates,
-        known_facts=facts,
+        known_facts=merged_facts,
         missing_facts=missing,
         questions=questions,
         warnings=warnings,
@@ -99,7 +107,6 @@ def _extract_facts(
     if not isinstance(raw, dict):
         return CaseFacts()
         
-    # Безопасное извлечение фактов (исправляет KeyError)
     if "facts" in raw:
         facts_data = raw["facts"]
     else:
@@ -116,6 +123,24 @@ def _extract_facts(
     except Exception as e:
         logger.warning("LLM facts validation error: %s", e)
         return CaseFacts()
+
+
+def _merge_facts(old_facts: CaseFacts, new_facts: CaseFacts) -> CaseFacts:
+    if hasattr(old_facts, "model_dump"):
+        merged_data = old_facts.model_dump()
+        new_data = new_facts.model_dump()
+    else:
+        merged_data = old_facts.dict()
+        new_data = new_facts.dict()
+    
+    for key, value in new_data.items():
+        if value is not None:
+            merged_data[key] = value
+            
+    if hasattr(CaseFacts, "model_validate"):
+        return CaseFacts.model_validate(merged_data)
+    else:
+        return CaseFacts.parse_obj(merged_data)
 
 
 def _detect_missing(
