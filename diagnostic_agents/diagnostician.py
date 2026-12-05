@@ -16,6 +16,14 @@ logger = logging.getLogger(__name__)
 
 LLMJson = Callable[[str, str], Dict[str, Any]]
 
+CATEGORY_TEMPLATES = {
+    ConflictType.DISMISSAL: ["dismissal_reason", "order_date", "familiarized_with_order", "severance_paid", "work_book_entry_correct"],
+    ConflictType.SALARY_DELAY: ["payment_due_date", "debt_amount", "has_contract", "still_working", "written_claim_sent"],
+    ConflictType.BONUS_DEPRIVATION: ["bonus_terms_doc", "bonus_amount", "deprivation_reason", "deprivation_order_exists"],
+    ConflictType.OVERTIME: ["overtime_hours", "overtime_paid", "overtime_consent", "overtime_period"],
+    ConflictType.CONTRACT_CHANGE: ["change_description", "notice_given", "employee_consented"],
+}
+
 
 def diagnose(
     user_message: str, 
@@ -25,6 +33,7 @@ def diagnose(
     text = (user_message or "").strip()
     if not text:
         return DiagnosisResult(
+            user_message=text,
             warnings=["Пустой запрос: уточните ситуацию."],
             questions=["Опишите, что случилось с работодателем."],
         )
@@ -35,6 +44,7 @@ def diagnose(
     candidates = _classify(text, llm_json)
     if not candidates:
         return DiagnosisResult(
+            user_message=text,
             conflict_candidates=[],
             warnings=["Не удалось определить категорию конфликта."],
             questions=["Уточните: это увольнение, задержка выплат, "
@@ -51,6 +61,7 @@ def diagnose(
     warnings = _detect_contradictions(merged_facts, primary, candidates)
 
     return DiagnosisResult(
+        user_message=text,
         conflict_type=primary,
         conflict_candidates=candidates,
         known_facts=merged_facts,
