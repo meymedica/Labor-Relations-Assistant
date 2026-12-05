@@ -14,7 +14,6 @@ def _make_llm(classifier: Dict[str, Any], extractor: Dict[str, Any]) -> Callable
         if "определить категорию" in system_prompt:
             return classifier if isinstance(classifier, dict) else {}
         
-        # Если в тесте передали пустой словарь {}, мы гарантированно отдаем {"facts": {}}
         if not extractor:
             return {"facts": {}}
         return extractor
@@ -118,6 +117,70 @@ CASES = [
         None,
         {"__any__"},
     ),
+    (
+        "sick_leave",
+        "Не оплатили больничный лист",
+        {"candidates": ["salary_delay"]},
+        {"facts": {}},
+        ConflictType.SALARY_DELAY,
+        {"payment_due_date"},
+    ),
+    (
+        "no_contract",
+        "Работаю без трудового договора, зарплату не платят",
+        {"candidates": ["salary_delay"]},
+        {"facts": {"has_contract": False}},
+        ConflictType.SALARY_DELAY,
+        {"payment_due_date", "debt_amount"},
+    ),
+    (
+        "vacation_denied",
+        "Не пускают в отпуск, хотя график утвержден",
+        {"candidates": ["contract_change"]},
+        {"facts": {}},
+        ConflictType.CONTRACT_CHANGE,
+        {"change_description"},
+    ),
+    (
+        "dismissal_pregnant",
+        "Увольняют, потому что я беременна",
+        {"candidates": ["dismissal"]},
+        {"facts": {}},
+        ConflictType.DISMISSAL,
+        {"dismissal_reason", "order_date"},
+    ),
+    (
+        "fine_illegal",
+        "Оштрафовали на 5000 за опоздание",
+        {"candidates": ["bonus_deprivation"]},
+        {"facts": {}},
+        ConflictType.BONUS_DEPRIVATION,
+        {"bonus_terms_doc"},
+    ),
+    (
+        "overtime_no_consent",
+        "Заставили работать в выходной без согласия",
+        {"candidates": ["overtime"]},
+        {"facts": {"overtime_consent": False}},
+        ConflictType.OVERTIME,
+        {"overtime_paid", "overtime_hours"},
+    ),
+    (
+        "contract_change_salary",
+        "Снижают зарплату без предупреждения",
+        {"candidates": ["contract_change"]},
+        {"facts": {"notice_given": False}},
+        ConflictType.CONTRACT_CHANGE,
+        {"change_description"},
+    ),
+    (
+        "mixed_dismissal",
+        "Уволили и не отдали трудовую книжку",
+        {"candidates": ["dismissal"]},
+        {"facts": {"work_book_entry_correct": False}},
+        ConflictType.DISMISSAL,
+        {"dismissal_reason", "order_date"},
+    ),
 ]
 
 
@@ -144,6 +207,8 @@ def test_diagnose(
         assert expected_missing.issubset(set(result.missing_facts))
         assert len(result.questions) == len(result.missing_facts)
 
+    assert result.user_message == text.strip()
+
 
 def test_contradiction_warning() -> None:
     result = diagnose(
@@ -163,3 +228,20 @@ def test_multiple_candidates_warning() -> None:
         ConflictType.SALARY_DELAY,
     ]
     assert any("несколько категорий" in w for w in result.warnings)
+
+
+def test_multi_turn_dialog_memory() -> None:
+    llm_step1 = _make_llm({"candidates": ["salary_delay"]}, {"facts": {}})
+    result_1 = diagnose("Задерживают зарплату", llm_step1)
+    
+    assert "payment_due_date" in result_1.missing_facts
+
+    llm_step2 = _make_llm({"candidates": ["salary_delay"]}, {"facts": {"payment_due_date": "2026-12-01"}})
+    result_2 = diagnose(
+        "1 декабря", 
+        llm_step2, 
+        known_facts=result_1.known_facts
+    )
+    
+    assert "payment_due_date" not in result_2.missing_facts
+    assert result_2.known_facts.payment_due_date is not None
