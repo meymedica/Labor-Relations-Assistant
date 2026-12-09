@@ -313,7 +313,7 @@ def _build_analyst_output(result: AnalystResult | tuple[AnalystResult, FailureRe
     new_result["clarification_questions"] = valid_clarification_questions
     return AnalystOutput(**new_result, analysis_status=analysis_status, failure_reason=failure_reason, applicable_sources=applicable_sources, irrelevant_sources=irrelevant_sources)
 
-def analyze(diagnosis: Any, llm_json: LLMJson, raw_docs: Any = None) -> dict[str, Any]: # главная вызываемая функция
+def analyze(diagnosis: Any, llm_json: LLMJson, raw_docs: Any = None) -> AnalystOutput: # главная вызываемая функция
     context = _prepare_context(diagnosis, raw_docs)
     user_prompt = _format_context_for_llm(context)
     llm_result = _call_llm(user_prompt, llm_json)
@@ -325,4 +325,4 @@ def analyze(diagnosis: Any, llm_json: LLMJson, raw_docs: Any = None) -> dict[str
         retry_prompt = user_prompt + "\n\n" + f"!ВАЖНО!: В прошлый раз ты пропустил оценку следующих статей: {missed_str}.\nОбязательно включи в source_assessments оценку КАЖДОЙ переданной статьи."
         llm_result = _call_llm(retry_prompt, llm_json)
         analyst_output = _build_analyst_output(llm_result, context["documents"])
-    return analyst_output.model_dump()
+    return analyst_output.
