@@ -12,7 +12,7 @@ class RetrievedDocument(BaseModel): # карточка для полученно
     rerank_score: float | None = None # балл от реранкера
 
 class SourceAssessment(BaseModel): # карточка для оценки актуальности статьи в данной ситуации, фуллово заполняет нейронка
-    source_id: str = Field(..., description="Точный source_id из списка входных данных (например, 'tk_rf:142' или ID из ChromaDB). Скопировать без изменений.")
+    source_id: str = Field(..., description="Точный source_id из списка входных данных (например, 'doc_1'). Скопировать без изменений.")
     relevance_status: Literal["relevant", "partially_relevant", "irrelevant"] = Field(..., description="'relevant' если статья напрямую регулирует спор, 'partially_relevant' если статья затрагивает отдельные условия или исключения, 'irrelevant' если статья не относится к данной ситуации.")
     relevance_reason: str = Field(..., description="Краткое объяснение на 2 предложения, почему статье был присвоен тот или иной статус.")
 
@@ -50,6 +50,7 @@ class AnalystResult(BaseModel): # итоговый отчет от нейрон�
     recommended_next_steps: list[str] = Field(..., description="Конкретные практические шаги, которые пользователю стоит сделать далее (например, какие документы запросить, куда и в какой срок обратиться). Если данных слишком мало для советов - верни пустой список.")
 
 class AnalystOutput(AnalystResult): # итоговый объект от агента для записи в CaseState["legal_analysis"], заполняет сам питон
-    analysis_status: Literal["ready_for_consultant", "needs_clarification", "needs_more_legal_sources", "insufficient_data"] # статус для маршрутизации в оркестраторе
+    analysis_status: Literal["ready_for_consultant", "needs_clarification", "needs_more_legal_sources", "insufficient_data", "analysis_failed"] # статус для маршрутизации в оркестраторе
+    failure_reason: Literal["llm_call_failed", "invalid_llm_output", "schema_validation_failed", "incomplete_source_assessments"] | None = Field(default=None, description="Техническая причина сбоя, если analysis_status == 'analysis_failed'.")
     applicable_sources: list[str] = Field(default_factory=list) # source_id подходящих статей
     irrelevant_sources: list[str] = Field(default_factory=list) # source_id отбракованных статей
