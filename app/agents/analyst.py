@@ -325,4 +325,4 @@ def analyze(diagnosis: Any, llm_json: LLMJson, raw_docs: Any = None) -> AnalystO
         retry_prompt = user_prompt + "\n\n" + f"!ВАЖНО!: В прошлый раз ты пропустил оценку следующих статей: {missed_str}.\nОбязательно включи в source_assessments оценку КАЖДОЙ переданной статьи."
         llm_result = _call_llm(retry_prompt, llm_json)
         analyst_output = _build_analyst_output(llm_result, context["documents"])
-    return analyst_output.
+    return analyst_output
