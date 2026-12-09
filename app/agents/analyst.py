@@ -99,7 +99,7 @@ def _prepare_documents(raw_docs: Any) -> list[RetrievedDocument]: # список
 
 def _prepare_context(diagnosis: Any, raw_docs: Any = None) -> dict[str, Any]: # очистка данных диагноста + список карточек статей
     diagnosis = _to_dict(diagnosis)
-    known_facts = _to_dict(diagnosis.get("known_facts"))
+    known_facts = _to_dict(diagnosis.get("known_facts") or diagnosis.get("facts"))
 
     new_known_facts = {}
     for key, value in known_facts.items():
@@ -313,7 +313,7 @@ def _build_analyst_output(result: AnalystResult | tuple[AnalystResult, FailureRe
     new_result["clarification_questions"] = valid_clarification_questions
     return AnalystOutput(**new_result, analysis_status=analysis_status, failure_reason=failure_reason, applicable_sources=applicable_sources, irrelevant_sources=irrelevant_sources)
 
-def analyze(diagnosis: Any, llm_json: LLMJson, raw_docs: Any = None) -> AnalystOutput: # главная вызываемая функция
+def analyze(diagnosis: Any, llm_json: LLMJson, raw_docs: Any = None) -> dict[str, Any]: # главная вызываемая функция
     context = _prepare_context(diagnosis, raw_docs)
     user_prompt = _format_context_for_llm(context)
     llm_result = _call_llm(user_prompt, llm_json)
