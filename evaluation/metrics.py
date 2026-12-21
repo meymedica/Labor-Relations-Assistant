@@ -1,86 +1,168 @@
+@@ -1,20 +1,20 @@
+#Я старалась очень красиво называть переменные
+
+from Selecter import search_legal_docs
+from app.agents.consultant import get_consultant_response
+import json
+import time
+
+from Selecter import search_legal_docs
+from app.nodes.analyst_node import make_analyst_node
+from diagnostic_agents.diagnostician import diagnose
+
+#Ниже значения показателей, которые необходимо достичь
+# Ниже значения показателей, которые необходимо достичь
+TARGET_PRECISION = 90.0
+TARGET_RECALL = 85.0  
+TARGET_MAX_TIME = 20.0 
+TARGET_MAX_STEPS = 6   
+TARGET_CSAT = 4.5     
+TARGET_RESOLUTION = 80.0 
+TARGET_RECALL = 85.0
+TARGET_MAX_TIME = 20.0
+TARGET_MAX_STEPS = 6
+TARGET_CSAT = 4.5
+TARGET_RESOLUTION = 80.0
+
+
+#ФУНКЦИЯ НИЖЕ НЕ БУДЕТ РАБОТАТЬ ПОКА АГЕНТ НЕ НАЧНЕТ ВОЗВРАЩАТЬ МАССИВ ИЗ НЕСКОЛЬКИХ СТАТЕЙ (не забудь пж поправить)
+# ФУНКЦИЯ НИЖЕ НЕ БУДЕТ РАБОТАТЬ ПОКА АГЕНТ НЕ НАЧНЕТ ВОЗВРАЩАТЬ МАССИВ ИЗ НЕСКОЛЬКИХ СТАТЕЙ (не забудь пж поправить)
+def rag_search(user_message):
+    """Это функция для получения списка статей, которые выдал агент. Возвращает в виде массива."""
+    result = search_legal_docs(user_message, n_results=5)
+@@ -23,69 +23,92 @@ def rag_search(user_message):
+        return [source_id] if source_id else []
+    return []
+
+#Это заглушка фидбэка
+
+# Это заглушка фидбэка
+def mock_user_feedback():
+    """ИМИТАЦИЯ ОЦЕНКИ ПОЛЬЗОВАТЕЛЯ (поставьте 5 пжшки)"""
+    return 4
+
+
+def run_evaluation(filepath="evaluation/cases.jsonl"):
+def run_evaluation(llm_json, filepath="evaluation/cases.jsonl"):
+    print("Запуск теста.\n\n")
+    
+
+    analyst_node = make_analyst_node(llm_json)
+
+    total_cases = 0
+    
+    sum_precision = 0.0
+    sum_recall = 0.0
+    sum_generation_time = 0.0
+    sum_steps = 0
+    sum_csat = 0.0
+    resolved_cases_count = 0
+    
+
+    with open(filepath, "r", encoding="utf-8") as f:
+        for line in f:
+            case = json.loads(line.strip())
+            line = line.strip()
+            if not line:
+                continue
+            case = json.loads(line)
+            case_id = case.get("case_id", "Unknown")
+            query = case.get("user_message", "")
+            expected_sources = set(case.get("expected_sources", []))
+            
+            # Измерение полноты ответа
+            retrieved_sources = set(rag_search(query))
+            found_expected = expected_sources.intersection(retrieved_sources)
+            
+            case_recall = len(found_expected) / len(expected_sources) if expected_sources else 0.0
+            sum_recall += case_recall
+            
+            # Измерение скорости и количсетва шагов
+
+            # Измерение скорости и количества шагов (Диагност -> Селектор -> Аналитик)
+            start_time = time.time()
+            bot_response = get_consultant_response(query)
+
+            diagnosis = diagnose(query, llm_json)
+            steps = 1
+
+            retrieved_sources = set(rag_search(query))
+            steps += 1
+
+            state = {
+                "session_id": case_id,
+                "user_message": diagnosis.user_message,
+                "facts": diagnosis.known_facts.model_dump(),
+                "missing_facts": diagnosis.missing_facts,
+                "conflict_type": diagnosis.conflict_type.value if diagnosis.conflict_type else None,
+                "conflict_candidates": [c.value for c in diagnosis.conflict_candidates],
+                "questions": diagnosis.questions,
+                "warnings": diagnosis.warnings,
+                "retrieved_documents": [], 
+                "errors": [],
+            }
+            state.update(analyst_node(state))
+            steps += 1
+
+            end_time = time.time()
+            
+
+            generation_time = end_time - start_time
+            sum_generation_time += generation_time
+            sum_steps += 1                                     #единичку заменим потом bot_response["dialog_steps"], пока считаем один кейс один ответ
+            
+            # Измерение точности ответа
+            cited_in_text = set(bot_response["cited_sources"])
+            sum_steps += steps
+
+            # Измерение полноты ответа
+            found_expected = expected_sources.intersection(retrieved_sources)
+            case_recall = len(found_expected) / len(expected_sources) if expected_sources else 0.0
+            sum_recall += case_recall
+
+            # Измерение точности ответа (без документов от Selecter.py здесь [] или doc_1, doc_2...)
+            legal_analysis = state["legal_analysis"]
+            cited_in_text = set(legal_analysis["applicable_sources"])
+            if len(cited_in_text) > 0:
+                correct_citations = cited_in_text.intersection(expected_sources)
+                case_precision = len(correct_citations) / len(cited_in_text)
+            else:
+                case_precision = 0.0
+            sum_precision += case_precision
+            
+            # Измерение удовлетворенности
+            if bot_response and not bot_response.startswith("Пока я не могу"):
+
+            if legal_analysis["analysis_status"] == "ready_for_consultant":
+                resolved_cases_count += 1
+            sum_csat += mock_user_feedback()
+            
+
             total_cases += 1
 
     if total_cases == 0:
         print("Программа не обнаружила тесты.\n")
         return
 
+    #Считаем среднее и переводим в проценты
     # Считаем среднее и переводим в проценты
     avg_precision = (sum_precision / total_cases) * 100
     avg_recall = (sum_recall / total_cases) * 100
     avg_time = sum_generation_time / total_cases
-    avg_steps = sum_steps / total_cases if graph is not None else None
-    avg_csat = sum_csat / csat_count if csat_count else None
-    resolution_rate = (resolved_cases_count / resolution_count) * 100 if resolution_count else None
+@@ -95,7 +118,6 @@ def run_evaluation(filepath="evaluation/cases.jsonl"):
 
     print("Итоги проверки:")
-    print("Полная оценка ассистента" if graph is not None else "Оценка только RAG-поиска")
-    print(f"Количество кейсов: {total_cases}")
 
-    # Общая функция для вывода результата, чтобы сто раз одно и то же не писать
+    #Общая функция для вывода результата, чтобы сто раз одно и то же не писать
     def status(actual, target, is_less_better=False):
-        if actual is None:
-            return "Нет данных для оценки"
         if is_less_better:
             return "Показатель достигнут" if actual <= target else "Показатель не достигнут (эх жизнь моя жестянка)"
-        return "Показатель достигнут" if actual >= target else "Показатель не достигнут (эх жизнь моя жестянка)"
+@@ -108,4 +130,7 @@ def status(actual, target, is_less_better=False):
+    print(f"4. Удовлетворенность:   {avg_csat:.1f} / 5 (Цель: >= {TARGET_CSAT})    | {status(avg_csat, TARGET_CSAT)}")
+    print(f"   Доведено до решения: {resolution_rate:.1f}% (Цель: >= {TARGET_RESOLUTION}%) | {status(resolution_rate, TARGET_RESOLUTION)}")
 
-    print(f"1. Точность:            {avg_precision:.1f}% (Цель: >= {TARGET_PRECISION}%) | {status(avg_precision, TARGET_PRECISION)}")
-    if graph is not None:
-        print(f"   Точность отбора аналитика: {(sum_analyst_precision / total_cases) * 100:.1f}%")
-    print(f"2. Полнота:             {avg_recall:.1f}% (Цель: >= {TARGET_RECALL}%) | {status(avg_recall, TARGET_RECALL)}")
-    if graph is not None:
-        print(f"3. Скорость (время):    {avg_time:.2f} сек (Цель: <= {TARGET_MAX_TIME}с) | {status(avg_time, TARGET_MAX_TIME, True)}")
-        print(f"   Скорость (этапы):    {avg_steps:.1f} (Цель: <= {TARGET_MAX_STEPS}) | {status(avg_steps, TARGET_MAX_STEPS, True)}")
-        print("   Этапы считаются по журналу оркестратора, а не по сообщениям пользователя.")
-        print(f"   Получено итоговых ответов: {answered_cases_count}/{total_cases}")
-    else:
-        print(f"3. Скорость поиска:     {avg_time:.2f} сек (время полного ответа не измерялось)")
-
-    if avg_csat is not None:
-        print(f"4. Удовлетворенность:   {avg_csat:.1f} / 5 (Цель: >= {TARGET_CSAT}) | {status(avg_csat, TARGET_CSAT)}")
-    else:
-        print("4. Удовлетворенность:   Нет данных для оценки")
-    if resolution_rate is not None:
-        print(f"   Доведено до решения: {resolution_rate:.1f}% (Цель: >= {TARGET_RESOLUTION}%) | {status(resolution_rate, TARGET_RESOLUTION)}")
-    else:
-        print("   Доведено до решения: Нет данных для оценки")
-
-    return {
-        "mode": "full" if graph is not None else "retrieval",
-        "cases": total_cases,
-        "k": k,
-        "macro_precision": avg_precision / 100,
-        "macro_recall": avg_recall / 100,
-        "macro_analyst_precision": sum_analyst_precision / total_cases if graph is not None else None,
-        "mean_retrieval_seconds": avg_time if graph is None else None,
-        "mean_generation_seconds": avg_time if graph is not None else None,
-        "mean_steps": avg_steps,
-        "max_steps": max((row["steps"] for row in results), default=None) if graph is not None else None,
-        "csat": avg_csat,
-        "csat_count": csat_count,
-        "resolution_rate": resolution_rate,
-        "resolution_count": resolution_count,
-        "answered_cases_count": answered_cases_count if graph is not None else None,
-        "missing_from_corpus": sorted({
-            source for row in results for source in row["expected"]
-            if not source.startswith("tk_rf:")
-        }),
-        "results": results,
-    }
-
+run_evaluation()
 
 if __name__ == "__main__":
     # Вызов llm_json
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--cases", default="evaluation/cases.jsonl")
-    parser.add_argument("--k", type=int, default=5)
-    parser.add_argument("--full", action="store_true")
-    parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
-    llm_json = configured_llm() if args.full else None
-    if args.full and llm_json is None:
-        parser.exit(2, "Для полной оценки настройте GigaChat в .env\n")
-    result = run_evaluation(llm_json, filepath=args.cases, k=args.k)
-    if args.output and result is not None:
-        args.output.parent.mkdir(exist_ok=True, parents=True)
-        args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    # print(run_evaluation(llm_json))t(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
