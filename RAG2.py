@@ -1,74 +1,64 @@
-import os
+"""Export the archived Chroma texts or index a verified local TK RF PDF."""
+from __future__ import annotations
+
+import argparse
+import json
 import re
-import chromadb
-from pypdf import PdfReader
-from sentence_transformers import SentenceTransformer
+import sqlite3
+from pathlib import Path
 
-# --- 1. НАСТРОЙКИ ---
-FOLDER_PATH = "C:/Users/admin/.venv312/Scripts/Материалы"  
-CHROMA_PATH = "./chroma_db"
+from app.rag.search import ARTICLE_RE, CORPUS, ROOT, EDITION, SAVED_AT
 
-# --- 2. ЧТЕНИЕ И ОЧИСТКА PDF ---
-all_text = ""
-print("Начинаем чтение PDF файлов...")
 
-for filename in os.listdir(FOLDER_PATH):
-    if filename.lower().endswith(".pdf"):
-        file_path = os.path.join(FOLDER_PATH, filename)
-        try:
-            reader = PdfReader(file_path)
-            print(f"Читаем: {filename} (страниц: {len(reader.pages)})")
-            
-            for page in reader.pages:
-                text = page.extract_text()
-                if text:
-                    # ВАЖНО: Заменяем одиночные переносы строк на пробелы.
-                    # Это нужно, чтобы склеить разорванные предложения и заголовки.
-                    # \n\n (двойной перенос) оставляем как есть - это граница абзацев.
-                    text = text.replace("\n", " ")
-                    text = re.sub(r'\s+', ' ', text) # Убираем лишние пробелы
-                    all_text += text + "\n\n"
-        except Exception as e:
-            print(f"Ошибка при чтении {filename}: {e}")
+def clean_text(text: str) -> str:
+    text = re.sub(r'КонсультантПлюс\s+надежная правовая поддержка\s+www\.consultant\.ru\s+Страница\s+\d+\s+из\s+\d+\s+Документ предоставлен КонсультантПлюс\s+Дата сохранения:\s*\d{2}\.\d{2}\.\d{4}\s+"Трудовой кодекс Российской Федерации"\s+от\s+30\.12\.2001\s+N\s+197-ФЗ\s+\(ред\. от \d{2}\.\d{2}\.\d{4}\)', ' ', text)
+    return re.sub(r'\s+', ' ', text).strip()
 
-print(f"Всего прочитано символов: {len(all_text)}")
 
-# --- 3. НАРЕЗКА ПО СТАТЬЯМ ---
-print("Нарезаем текст на статьи...")
-# Регулярное выражение ищет "Статья" (с заглавной или строчной), номер и текст до следующей статьи
-pattern = r'(?=Статья\s+\d+[\.\s])'
-articles = re.split(pattern, all_text)
+def make_corpus(texts, output: Path, edition: str, saved_at: str):
+    articles = {}
+    for text in texts:
+        text = clean_text(text)
+        match = ARTICLE_RE.match(text)
+        if match:
+            number = match.group(1)
+            if number in articles:
+                raise ValueError(f'Повтор статьи {number}; проверьте исходные материалы')
+            articles[number] = {'article': number, 'text': text}
+    if not articles:
+        raise ValueError('Не найдено ни одной статьи; старый индекс не изменён')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temp = output.with_suffix('.tmp')
+    temp.write_text(json.dumps({'edition': edition, 'saved_at': saved_at, 'articles': list(articles.values())}, ensure_ascii=False, indent=2), encoding='utf-8')
+    temp.replace(output)
+    return len(articles)
 
-chunks = []
-for article in articles:
-    article = article.strip()
-    # Оставляем только куски длиннее 100 символов (отсеиваем мусор)
-    if len(article) > 100: 
-        chunks.append(article)
 
-print(f"Найдено статей (чанков): {len(chunks)}")
+def from_chroma(db: Path):
+    with sqlite3.connect(db.resolve().as_uri()+'?mode=ro', uri=True) as conn:
+        return [r[0] for r in conn.execute('''SELECT m.string_value FROM embedding_metadata m JOIN embeddings e ON e.id=m.id JOIN segments s ON s.id=e.segment_id JOIN collections c ON c.id=s.collection WHERE m.key='chroma:document' AND c.name='ragchunker' ORDER BY CAST(e.embedding_id AS INTEGER)''')]
 
-# Выведем первый чанк для проверки
-if chunks:
-    print(f"\n--- Пример первого чанка (длина {len(chunks[0])}) ---")
-    print(chunks[0][:500] + "...\n")
 
-# --- 4. ЗАГРУЗКА В БАЗУ ---
-print("Создаем эмбеддинги и загружаем в ChromaDB...")
-client = chromadb.PersistentClient(path=CHROMA_PATH)
-collection = client.get_or_create_collection(name="ragchunker")
-model = SentenceTransformer("intfloat/multilingual-e5-large")
+def from_pdf(path: Path):
+    from pypdf import PdfReader
+    reader = PdfReader(path)
+    text = '\n'.join(page.extract_text() or '' for page in reader.pages)
+    return re.split(r'(?im)(?=^\s*Статья\s+\d+(?:[.-]\d+)*\.\s)', text)
 
-# Кодируем батчами по 64 штуки, чтобы не перегружать память
-batch_size = 64
-for i in range(0, len(chunks), batch_size):
-    batch = chunks[i:i+batch_size]
-    embeddings = model.encode(batch).tolist()
-    collection.add(
-        documents=batch,
-        embeddings=embeddings,
-        ids=[str(j) for j in range(i, i+len(batch))]
-    )
-    print(f"Загружено {i+len(batch)} из {len(chunks)}")
 
-print("Готово! База обновлена.")
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pdf', type=Path)
+    parser.add_argument('--db', type=Path, default=ROOT/'chroma_db/chroma.sqlite3')
+    parser.add_argument('--output', type=Path, default=CORPUS)
+    parser.add_argument('--edition')
+    parser.add_argument('--saved-at')
+    args = parser.parse_args()
+    if args.pdf and not (args.edition and args.saved_at):
+        parser.error('Для нового PDF укажите --edition и --saved-at после проверки документа')
+    texts = from_pdf(args.pdf) if args.pdf else from_chroma(args.db)
+    n = make_corpus(texts, args.output, args.edition or EDITION, args.saved_at or SAVED_AT)
+    print(f'Статей в индексе: {n}. Файл: {args.output}')
+
+if __name__ == '__main__':
+    main()
