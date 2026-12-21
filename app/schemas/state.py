@@ -9,6 +9,9 @@ class CaseState(TypedDict, total=False):
     facts: dict[str, Any]
     missing_facts: list[str]
     conflict_type: str
+    conflict_candidates: list[str]
+    questions: list[str]
+    warnings: list[str]
     needs_clarification: bool
 
     retrieved_documents: list[dict[str, Any]]
