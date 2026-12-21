@@ -89,8 +89,10 @@ def _classify(text: str, llm_json: LLMJson) -> List[ConflictType]:
 
     for item in candidates_list:
         try:
-            result.append(ConflictType(item))
-        except ValueError:
+            candidate = ConflictType(item)
+            if candidate not in result:
+                result.append(candidate)
+        except (ValueError, TypeError):
             logger.warning("Unknown conflict type: %s", item)
     return result
 
@@ -132,7 +134,7 @@ def _extract_facts(
         else:
             return CaseFacts.parse_obj(facts_data)
     except Exception as e:
-        logger.warning("LLM facts validation error: %s", e)
+        logger.warning("LLM facts validation error: %s", type(e).__name__)
         return CaseFacts()
 
 
