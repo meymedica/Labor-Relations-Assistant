@@ -1,0 +1,371 @@
+{
+  "cases": 20,
+  "k": 5,
+  "macro_precision": 0.49,
+  "macro_recall": 0.9133333333333333,
+  "mean_retrieval_seconds": 0.02575251499999922,
+  "missing_from_corpus": [
+    "vs_rf_plenum_2004_2:16",
+    "vs_rf_plenum_2004_2:22",
+    "vs_rf_plenum_2004_2:23",
+    "vs_rf_plenum_2004_2:29"
+  ],
+  "results": [
+    {
+      "case_id": "case_01",
+      "expected": [
+        "tk_rf:142",
+        "tk_rf:236"
+      ],
+      "retrieved": [
+        "tk_rf:136",
+        "tk_rf:142",
+        "tk_rf:236",
+        "tk_rf:288",
+        "tk_rf:67"
+      ],
+      "recall": 1.0,
+      "precision": 0.4,
+      "seconds": 0.36459408500013524
+    },
+    {
+      "case_id": "case_02",
+      "expected": [
+        "tk_rf:140",
+        "tk_rf:236"
+      ],
+      "retrieved": [
+        "tk_rf:140",
+        "tk_rf:236",
+        "tk_rf:392",
+        "tk_rf:81",
+        "tk_rf:84.1"
+      ],
+      "recall": 1.0,
+      "precision": 0.4,
+      "seconds": 0.007250081000165665
+    },
+    {
+      "case_id": "case_03",
+      "expected": [
+        "tk_rf:137",
+        "tk_rf:138",
+        "tk_rf:247",
+        "tk_rf:248"
+      ],
+      "retrieved": [
+        "tk_rf:137",
+        "tk_rf:138",
+        "tk_rf:247",
+        "tk_rf:248",
+        "tk_rf:388"
+      ],
+      "recall": 1.0,
+      "precision": 0.8,
+      "seconds": 0.00817403800010652
+    },
+    {
+      "case_id": "case_04",
+      "expected": [
+        "tk_rf:124",
+        "tk_rf:136",
+        "tk_rf:236"
+      ],
+      "retrieved": [
+        "tk_rf:114",
+        "tk_rf:123",
+        "tk_rf:124",
+        "tk_rf:136",
+        "tk_rf:236"
+      ],
+      "recall": 1.0,
+      "precision": 0.6,
+      "seconds": 0.0029388030002337473
+    },
+    {
+      "case_id": "case_05",
+      "expected": [
+        "tk_rf:123",
+        "tk_rf:124"
+      ],
+      "retrieved": [
+        "tk_rf:114",
+        "tk_rf:115",
+        "tk_rf:123",
+        "tk_rf:124",
+        "tk_rf:325"
+      ],
+      "recall": 1.0,
+      "precision": 0.4,
+      "seconds": 0.008713016999990941
+    },
+    {
+      "case_id": "case_06",
+      "expected": [
+        "tk_rf:125"
+      ],
+      "retrieved": [
+        "tk_rf:114",
+        "tk_rf:115",
+        "tk_rf:123",
+        "tk_rf:124",
+        "tk_rf:125"
+      ],
+      "recall": 1.0,
+      "precision": 0.2,
+      "seconds": 0.007954360999974597
+    },
+    {
+      "case_id": "case_07",
+      "expected": [
+        "tk_rf:392",
+        "tk_rf:80",
+        "vs_rf_plenum_2004_2:22"
+      ],
+      "retrieved": [
+        "tk_rf:193",
+        "tk_rf:392",
+        "tk_rf:80",
+        "tk_rf:81",
+        "tk_rf:84.1"
+      ],
+      "recall": 0.6666666666666666,
+      "precision": 0.4,
+      "seconds": 0.012678133999997954
+    },
+    {
+      "case_id": "case_08",
+      "expected": [
+        "tk_rf:261",
+        "tk_rf:70"
+      ],
+      "retrieved": [
+        "tk_rf:254",
+        "tk_rf:261",
+        "tk_rf:392",
+        "tk_rf:70",
+        "tk_rf:71"
+      ],
+      "recall": 1.0,
+      "precision": 0.4,
+      "seconds": 0.0077323769996837655
+    },
+    {
+      "case_id": "case_09",
+      "expected": [
+        "tk_rf:70",
+        "tk_rf:71"
+      ],
+      "retrieved": [
+        "tk_rf:14",
+        "tk_rf:207",
+        "tk_rf:301",
+        "tk_rf:70",
+        "tk_rf:71"
+      ],
+      "recall": 1.0,
+      "precision": 0.4,
+      "seconds": 0.010182645999975648
+    },
+    {
+      "case_id": "case_10",
+      "expected": [
+        "tk_rf:178",
+        "tk_rf:179",
+        "tk_rf:180",
+        "tk_rf:81",
+        "tk_rf:82",
+        "vs_rf_plenum_2004_2:29"
+      ],
+      "retrieved": [
+        "tk_rf:178",
+        "tk_rf:179",
+        "tk_rf:180",
+        "tk_rf:81",
+        "tk_rf:82"
+      ],
+      "recall": 0.8333333333333334,
+      "precision": 1.0,
+      "seconds": 0.005441030000383762
+    },
+    {
+      "case_id": "case_11",
+      "expected": [
+        "tk_rf:183",
+        "tk_rf:193",
+        "tk_rf:81",
+        "vs_rf_plenum_2004_2:23"
+      ],
+      "retrieved": [
+        "tk_rf:183",
+        "tk_rf:193",
+        "tk_rf:392",
+        "tk_rf:81",
+        "tk_rf:84.1"
+      ],
+      "recall": 0.75,
+      "precision": 0.6,
+      "seconds": 0.008466872000099102
+    },
+    {
+      "case_id": "case_12",
+      "expected": [
+        "tk_rf:113",
+        "tk_rf:153"
+      ],
+      "retrieved": [
+        "tk_rf:113",
+        "tk_rf:142",
+        "tk_rf:153",
+        "tk_rf:290",
+        "tk_rf:79"
+      ],
+      "recall": 1.0,
+      "precision": 0.4,
+      "seconds": 0.005328692999682971
+    },
+    {
+      "case_id": "case_13",
+      "expected": [
+        "tk_rf:152",
+        "tk_rf:91",
+        "tk_rf:99"
+      ],
+      "retrieved": [
+        "tk_rf:152",
+        "tk_rf:81",
+        "tk_rf:84.1",
+        "tk_rf:91",
+        "tk_rf:99"
+      ],
+      "recall": 1.0,
+      "precision": 0.6,
+      "seconds": 0.006451540000398381
+    },
+    {
+      "case_id": "case_14",
+      "expected": [
+        "tk_rf:193"
+      ],
+      "retrieved": [
+        "tk_rf:192",
+        "tk_rf:193",
+        "tk_rf:3",
+        "tk_rf:68",
+        "tk_rf:84.1"
+      ],
+      "recall": 1.0,
+      "precision": 0.2,
+      "seconds": 0.0089268369997626
+    },
+    {
+      "case_id": "case_15",
+      "expected": [
+        "tk_rf:137",
+        "tk_rf:192",
+        "tk_rf:193"
+      ],
+      "retrieved": [
+        "tk_rf:108",
+        "tk_rf:131",
+        "tk_rf:137",
+        "tk_rf:192",
+        "tk_rf:193"
+      ],
+      "recall": 1.0,
+      "precision": 0.6,
+      "seconds": 0.010750617999747192
+    },
+    {
+      "case_id": "case_16",
+      "expected": [
+        "tk_rf:193"
+      ],
+      "retrieved": [
+        "tk_rf:14",
+        "tk_rf:192",
+        "tk_rf:193",
+        "tk_rf:289",
+        "tk_rf:293"
+      ],
+      "recall": 1.0,
+      "precision": 0.2,
+      "seconds": 0.009387909999986732
+    },
+    {
+      "case_id": "case_17",
+      "expected": [
+        "tk_rf:60",
+        "tk_rf:72",
+        "tk_rf:72.1",
+        "vs_rf_plenum_2004_2:16"
+      ],
+      "retrieved": [
+        "tk_rf:285",
+        "tk_rf:3",
+        "tk_rf:60",
+        "tk_rf:72",
+        "tk_rf:72.1"
+      ],
+      "recall": 0.75,
+      "precision": 0.6,
+      "seconds": 0.012343056999725377
+    },
+    {
+      "case_id": "case_18",
+      "expected": [
+        "tk_rf:135",
+        "tk_rf:178",
+        "tk_rf:72",
+        "tk_rf:74",
+        "tk_rf:77"
+      ],
+      "retrieved": [
+        "tk_rf:129",
+        "tk_rf:135",
+        "tk_rf:191",
+        "tk_rf:72",
+        "tk_rf:74"
+      ],
+      "recall": 0.6,
+      "precision": 0.6,
+      "seconds": 0.004111829000066791
+    },
+    {
+      "case_id": "case_19",
+      "expected": [
+        "tk_rf:151",
+        "tk_rf:60",
+        "tk_rf:60.2"
+      ],
+      "retrieved": [
+        "tk_rf:16",
+        "tk_rf:19.1",
+        "tk_rf:60",
+        "tk_rf:60.2",
+        "tk_rf:67"
+      ],
+      "recall": 0.6666666666666666,
+      "precision": 0.4,
+      "seconds": 0.00849366700003884
+    },
+    {
+      "case_id": "case_20",
+      "expected": [
+        "tk_rf:178",
+        "tk_rf:72.1",
+        "tk_rf:77"
+      ],
+      "retrieved": [
+        "tk_rf:178",
+        "tk_rf:194",
+        "tk_rf:379",
+        "tk_rf:72.1",
+        "tk_rf:77"
+      ],
+      "recall": 1.0,
+      "precision": 0.6,
+      "seconds": 0.005130704999828595
+    }
+  ]
+}
