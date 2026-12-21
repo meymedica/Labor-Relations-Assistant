@@ -1,0 +1,14 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+if not exist ".venv\Scripts\python.exe" (
+  echo Run START.cmd once first. Install Git for Windows if needed.
+  pause
+  exit /b 1
+)
+".venv\Scripts\python.exe" github_publish.py
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
+pause
