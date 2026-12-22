@@ -93,7 +93,7 @@ def _prepare_documents(raw_docs: Any) -> list[RetrievedDocument]: # список
             continue
         text = str(text).strip()
 
-        prepared_documents.append(RetrievedDocument(source_id=f"doc_{len(prepared_documents) + 1}", document_title=_prep_str(item.get("document_title")), article=_prep_str(item.get("article")), url=_prep_str(item.get("url")), text=text, distance=item.get("distance"), rerank_score = item.get("rerank_score")))
+        prepared_documents.append(RetrievedDocument(source_id=f"doc_{len(prepared_documents) + 1}", document_title=_prep_str(item.get("document_title")), article=_prep_str(item.get("article")), url=_prep_str(item.get("url")), text=text))
 
     return prepared_documents
 
@@ -247,8 +247,7 @@ def _build_analyst_output(result: AnalystResult | tuple[AnalystResult, FailureRe
     missing_ids = valid_ids - seen_ids
     if len(missing_ids) != 0:
         logger.warning("Нейросеть забыла оценить следующие правовые материалы: %s", missing_ids)
-        analysis_status = "analysis_failed"
-        failure_reason = "incomplete_source_assessments"
+        return AnalystOutput(**_empty_analyst_result().model_dump(), analysis_status="analysis_failed", failure_reason="incomplete_source_assessments", applicable_sources=[], irrelevant_sources=[])
 
     for fact in result.fact_assessments:
         if fact.source_id not in applicable_sources:
@@ -293,18 +292,18 @@ def _build_analyst_output(result: AnalystResult | tuple[AnalystResult, FailureRe
     if other_unasked_unknown_keys != set():
         logger.info("Остались неизвестные факты без уточняющих вопросов: %s", other_unasked_unknown_keys)
 
-    if analysis_status != "analysis_failed":
-        for question in valid_clarification_questions:
-            if question.blocking == True:
-                analysis_status = "needs_clarification"
-                break
-        if analysis_status != "needs_clarification":
-            if documents ==[] and applicable_sources == [] and result.additional_search_queries == [] and valid_clarification_questions == [] and valid_fact_assessments == [] and valid_violation_assessments == []:
-                analysis_status = "insufficient_data"
-            elif applicable_sources == [] or result.additional_search_queries != []:
-                analysis_status = "needs_more_legal_sources"
-            else:
-                analysis_status = "ready_for_consultant"
+
+    for question in valid_clarification_questions:
+        if question.blocking == True:
+            analysis_status = "needs_clarification"
+            break
+    if analysis_status != "needs_clarification":
+        if documents ==[] and applicable_sources == [] and result.additional_search_queries == [] and valid_clarification_questions == [] and valid_fact_assessments == [] and valid_violation_assessments == []:
+            analysis_status = "insufficient_data"
+        elif applicable_sources == [] or result.additional_search_queries != []:
+            analysis_status = "needs_more_legal_sources"
+        else:
+            analysis_status = "ready_for_consultant"
 
     new_result = result.model_dump()
     new_result["source_assessments"] = valid_assessments
@@ -318,9 +317,9 @@ def analyze(diagnosis: Any, llm_json: LLMJson, raw_docs: Any = None) -> AnalystO
     user_prompt = _format_context_for_llm(context)
     llm_result = _call_llm(user_prompt, llm_json)
     analyst_output = _build_analyst_output(llm_result, context["documents"])
-    if analyst_output.failure_reason == "incomplete_source_assessments":
+    if analyst_output.failure_reason == "incomplete_source_assessments" and isinstance(llm_result, AnalystResult):
         valid_ids = {doc.source_id for doc in context["documents"]}
-        assessed_ids = {item.source_id for item in analyst_output.source_assessments}
+        assessed_ids = {item.source_id for item in llm_result.source_assessments}
         missed_str = ", ".join(sorted(valid_ids - assessed_ids))
         retry_prompt = user_prompt + "\n\n" + f"!ВАЖНО!: В прошлый раз ты пропустил оценку следующих статей: {missed_str}.\nОбязательно включи в source_assessments оценку КАЖДОЙ переданной статьи."
         llm_result = _call_llm(retry_prompt, llm_json)
