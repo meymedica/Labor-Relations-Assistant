@@ -252,4 +252,205 @@ def _format_context_for_llm(context: dict[str, Any]) -> str: # сборщик т
 
     return prompt.strip()
 
-def _empty_analyst_result() -> AnalystResult: # вывод специального
+def _empty_analyst_result() -> AnalystResult: # вывод специального analystresult для ошибок
+    return AnalystResult(case_summary="Не удалось выполнить анализ.", source_assessments=[], fact_assessments=[], violation_assessments=[], clarification_questions=[], additional_search_queries=[], legal_reasoning="Не удалось выполнить анализ.", recommended_next_steps=[])
+
+def _call_llm(user_prompt: str, llm_json: LLMJson, error_details: list[str] | None = None) -> AnalystResult | tuple[AnalystResult, FailureReason]: # вызов ллм чтобы составить карточку результата
+    try:
+        result = llm_json(ANALYST_SYSTEM_PROMPT, user_prompt)
+    except Exception as e:
+        if error_details is not None:
+            msg = str(e).lower()
+            if "не получен корректный json" in msg or "некорректный json" in msg:
+                error_details.append("invalid_json")
+            elif "неполный ответ" in msg:
+                error_details.append("incomplete_response")
+        logger.exception("Возникла ошибка при вызове ЛЛМ (при запуске функции llm_json)!")
+        return (_empty_analyst_result(), "llm_call_failed")
+    
+    if not isinstance(result, dict):
+        logger.warning("Функция вызова ЛЛМ вернула неожиданный формат данных: %s", type(result).__name__)
+        return (_empty_analyst_result(), "invalid_llm_output")
+    
+    try:
+        return AnalystResult.model_validate(result)
+    except ValidationError as e:
+        errs = e.errors(include_url=False, include_input=False)
+        if error_details is not None:
+            for err in errs[:5]:
+                loc = ".".join(str(part) for part in err.get("loc", ()))
+                error_details.append(f"{loc}: {err.get('msg', 'invalid')}")
+        logger.warning("Ошибка валидации ответа ЛЛМ: %s", errs)
+        return (_empty_analyst_result(), "schema_validation_failed")
+    except Exception as e:
+        if error_details is not None:
+            error_details.append(type(e).__name__)
+        logger.warning("Возникла ошибка при проверке полученных pydentic моделей: %s", type(e).__name__)
+        return (_empty_analyst_result(), "schema_validation_failed")
+
+def _build_analyst_output(result: AnalystResult | tuple[AnalystResult, FailureReason], documents: list[RetrievedDocument]) -> AnalystOutput: # возвращает карточку для выходных данных
+
+    if isinstance(result, tuple):
+        return AnalystOutput(**result[0].model_dump(), analysis_status="analysis_failed", failure_reason=result[1], applicable_sources=[], irrelevant_sources=[])
+
+    analysis_status = ""
+    failure_reason = None
+
+    valid_ids = {doc.source_id for doc in documents}
+    seen_ids = set()
+
+    valid_assessments: list[SourceAssessment] = []
+    valid_violation_assessments: list[ViolationAssessment] = []
+    valid_fact_assessments: list[FactAssessment] = []
+    valid_clarification_questions: list[ClarificationQuestion] = []
+
+    applicable_sources: list[str] = []
+    irrelevant_sources: list[str] = []
+
+    for doc in result.source_assessments:
+        if doc.source_id not in valid_ids:
+            logger.warning("Нейросеть выдумала следующий id для оценки статьи: %s", doc.source_id)
+            continue
+        if doc.source_id in seen_ids:
+            logger.warning("Нейросеть повторно оценила следующий уже обработанный id: %s", doc.source_id)
+            continue
+        valid_assessments.append(doc)
+        seen_ids.add(doc.source_id)
+        if doc.relevance_status == "relevant" or doc.relevance_status == "partially_relevant":
+            applicable_sources.append(doc.source_id)
+        elif doc.relevance_status == "irrelevant":
+            irrelevant_sources.append(doc.source_id)
+
+    missing_ids = valid_ids - seen_ids
+    if len(missing_ids) != 0:
+        logger.warning("Нейросеть забыла оценить следующие правовые материалы: %s", missing_ids)
+        return AnalystOutput(**_empty_analyst_result().model_dump(), analysis_status="analysis_failed", failure_reason="incomplete_source_assessments", applicable_sources=[], irrelevant_sources=[])
+
+    for fact in result.fact_assessments:
+        if fact.source_id not in applicable_sources:
+            logger.warning("У проверяемого условия (%s) закона нет источника. Тип условия: %s", fact.legal_condition, fact.fact_key)
+            continue
+        valid_fact_assessments.append(fact)
+
+    unknown_fact_keys = {fact.fact_key for fact in valid_fact_assessments if fact.status == "unknown"}
+
+    for question in result.clarification_questions:
+        if question.field_key not in unknown_fact_keys:
+            logger.warning("Следующий уточняющий вопрос был задан по факту, у которого статус не является 'unknown': %s", question.question)
+            continue
+        valid_clarification_questions.append(question)
+
+    valid_fact_keys = {fact.fact_key for fact in valid_fact_assessments}
+    for violation in result.violation_assessments:
+        new_supporting_sources = list()
+        for source_id in violation.supporting_sources:
+            if source_id in applicable_sources and not source_id in new_supporting_sources:
+                new_supporting_sources.append(source_id)
+        if new_supporting_sources == []:
+            logger.warning("У выявленного нарушения прав не осталось подтверждённых правовых источников: %s", violation.description)
+            continue
+        violation.supporting_sources = new_supporting_sources
+        new_supporting_facts: list[str] = []
+        for fact in violation.supporting_facts:
+            if fact not in valid_fact_keys:
+                logger.warning("Был обнаружен факт, который не существует, но на него опирается обоснование нарушения: %s", fact)
+                continue
+            if fact not in new_supporting_facts:
+                new_supporting_facts.append(fact)
+        violation.supporting_facts = new_supporting_facts
+        valid_violation_assessments.append(violation)
+
+    asked_fact_keys = {question.field_key for question in valid_clarification_questions}
+    all_unasked_unknown_keys = unknown_fact_keys - asked_fact_keys
+    uncertain_violation_unknown_keys = {fact_key for violation in valid_violation_assessments if violation.status in ("possible", "not_established") for fact_key in violation.supporting_facts if fact_key in all_unasked_unknown_keys}
+    other_unasked_unknown_keys = all_unasked_unknown_keys - uncertain_violation_unknown_keys
+    if uncertain_violation_unknown_keys != set():
+        logger.warning("У нарушений с неопределённым статусом есть неизвестные факты, по которым не сформированы уточняющие вопросы: %s", uncertain_violation_unknown_keys)
+    if other_unasked_unknown_keys != set():
+        logger.info("Остались неизвестные факты без уточняющих вопросов: %s", other_unasked_unknown_keys)
+
+
+    for question in valid_clarification_questions:
+        if question.blocking == True:
+            analysis_status = "needs_clarification"
+            break
+    if analysis_status != "needs_clarification":
+        if documents ==[] and applicable_sources == [] and result.additional_search_queries == [] and valid_clarification_questions == [] and valid_fact_assessments == [] and valid_violation_assessments == []:
+            analysis_status = "insufficient_data"
+        elif applicable_sources == [] or result.additional_search_queries != []:
+            analysis_status = "needs_more_legal_sources"
+        else:
+            analysis_status = "ready_for_consultant"
+
+    new_result = result.model_dump()
+    new_result["source_assessments"] = valid_assessments
+    new_result["violation_assessments"] = valid_violation_assessments
+    new_result["fact_assessments"] = valid_fact_assessments
+    new_result["clarification_questions"] = valid_clarification_questions
+    return AnalystOutput(**new_result, analysis_status=analysis_status, failure_reason=failure_reason, applicable_sources=applicable_sources, irrelevant_sources=irrelevant_sources)
+
+def analyze(diagnosis: Any, llm_json: LLMJson, raw_docs: Any = None) -> AnalystOutput: # главная вызываемая функция
+    context = _prepare_context(diagnosis, raw_docs)
+    user_prompt = _format_context_for_llm(context)
+    error_details: list[str] = []
+    llm_result = _call_llm(user_prompt, llm_json, error_details)
+    analyst_output = _build_analyst_output(llm_result, context["documents"])
+
+    for _ in range(2):
+        reason = analyst_output.failure_reason
+        if reason is None:
+            break
+
+        if reason == "incomplete_source_assessments" and isinstance(llm_result, AnalystResult):
+            valid_ids = {doc.source_id for doc in context["documents"]}
+            assessed_ids = {item.source_id for item in llm_result.source_assessments}
+            all_ids_str = ", ".join(sorted(valid_ids))
+            assessed_str = ", ".join(sorted(valid_ids & assessed_ids))
+            missed_str = ", ".join(sorted(valid_ids - assessed_ids))
+            already_part = f"Уже были оценены: {assessed_str}.\n" if assessed_str else ""
+            retry_prompt = (
+                user_prompt
+                + "\n\n"
+                + already_part
+                + f"!ВАЖНО!: В прошлый раз ты пропустил оценку следующих статей: {missed_str}.\n"
+                + f"НЕ удаляй уже оценённые статьи! Обязательно верни в source_assessments полный список оценок для ВСЕХ переданных статей: {all_ids_str}."
+            )
+        elif reason == "schema_validation_failed":
+            err_text = "; ".join(error_details) if error_details else "неверная структура JSON"
+            retry_prompt = (
+                user_prompt
+                + "\n\n"
+                + f"!ВАЖНО!: В прошлый раз ответ не прошёл проверку структуры JSON ({err_text}).\n"
+                + "Верни ПОЛНЫЙ валидный JSON-объект со всеми 8 обязательными ключами верхнего уровня и допустимыми значениями полей. "
+                + "Без текста до/после JSON, без Markdown (```), внутри строк используй «ёлочки» вместо прямых кавычек \"."
+            )
+        elif reason == "invalid_llm_output":
+            retry_prompt = (
+                user_prompt
+                + "\n\n"
+                + "!ВАЖНО!: В прошлый раз ты вернул не JSON-объект.\n"
+                + "Верни ТОЛЬКО один валидный JSON-объект от { до }, без текста вокруг и без Markdown (```)."
+            )
+        elif reason == "llm_call_failed" and "incomplete_response" in error_details:
+            retry_prompt = (
+                user_prompt
+                + "\n\n"
+                + "!ВАЖНО!: В прошлый раз ответ обрезался из-за длины.\n"
+                + "Сократи ВСЕ текстовые поля (relevance_reason, explanation, why_needed) до 1 очень короткого предложения и верни компактный валидный JSON-объект целиком."
+            )
+        elif reason == "llm_call_failed" and "invalid_json" in error_details:
+            retry_prompt = (
+                user_prompt
+                + "\n\n"
+                + "!ВАЖНО!: В прошлый раз ответ не удалось разобрать как валидный JSON.\n"
+                + "Верни ТОЛЬКО один корректный JSON-объект от { до }, без текста до/после, без Markdown (```) и без висячих запятых. "
+                + "Внутри строк НЕ используй прямые кавычки \" — заменяй их на «ёлочки». Пиши все текстовые поля кратко (по 1 предложению)."
+            )
+        else:
+            break
+
+        error_details = []
+        llm_result = _call_llm(retry_prompt, llm_json, error_details)
+        analyst_output = _build_analyst_output(llm_result, context["documents"])
+
+    return analyst_output
