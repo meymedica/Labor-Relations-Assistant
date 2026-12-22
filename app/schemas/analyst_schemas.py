@@ -1,6 +1,6 @@
 from __future__ import annotations # питон будет проверять связь между классами только когда полностью прочтет файл (не будет орать если один из них был объявлен позже) и позволяет юзать синтаксис для любых версий питона 
 from typing import Literal # аннотация чтобы нейронка чушь не писала в поля
-from pydantic import BaseModel, Field # удобный класс с удобными методами чтобы плодить наследников и штука для строгого задания полей
+from pydantic import BaseModel, Field, field_validator # удобный класс с удобными методами чтобы плодить наследников и штука для строгого задания полей
 
 class RetrievedDocument(BaseModel): # карточка для полученного от исследователя закона (не найден закон - не создается карточка), заполняет сам питон
     source_id: str # сгенерим сами в основном коде аналитика
@@ -8,8 +8,6 @@ class RetrievedDocument(BaseModel): # карточка для полученно
     article: str | None = None # номер статьи
     url: str | None = None # ссылка на статью
     text: str # сам текст статьи
-    distance: float | None = None # векторный поиск
-    rerank_score: float | None = None # балл от реранкера
 
 class SourceAssessment(BaseModel): # карточка для оценки актуальности статьи в данной ситуации, фуллово заполняет нейронка
     source_id: str = Field(..., description="Точный source_id из списка входных данных (например, 'doc_1'). Скопировать без изменений.")
@@ -48,6 +46,11 @@ class AnalystResult(BaseModel): # итоговый отчет от нейрон�
     additional_search_queries: list[str] = Field(..., description="Если переданных статей не хватает для полного анализа и остался существенный пробел в правовом покрытии, сформулируй 1-3 конкретных поисковых запроса для поиска недостающих правовых норм и релевантных судебных разъяснений. Если статей достаточно - верни пустой список.")
     legal_reasoning: str = Field(..., description="Связное юридическое обоснование твоих выводов понятным языком со ссылками на конкретные статьи и факты пользователя.")
     recommended_next_steps: list[str] = Field(..., description="Конкретные практические шаги, которые пользователю стоит сделать далее (например, какие документы запросить, куда и в какой срок обратиться). Если данных слишком мало для советов - верни пустой список.")
+
+    @field_validator("additional_search_queries", "recommended_next_steps", mode="after")
+    @classmethod
+    def clean_str_list(cls, value: list[str]) -> list[str]:
+        return [item.strip() for item in value if item.strip() != ""]
 
 class AnalystOutput(AnalystResult): # итоговый объект от агента для записи в CaseState["legal_analysis"], заполняет сам питон
     analysis_status: Literal["ready_for_consultant", "needs_clarification", "needs_more_legal_sources", "insufficient_data", "analysis_failed"] # статус для маршрутизации в оркестраторе
