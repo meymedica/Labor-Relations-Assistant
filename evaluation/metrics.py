@@ -1,168 +1,177 @@
-@@ -1,20 +1,20 @@
-#Я старалась очень красиво называть переменные
+# запуск из корня проекта: python evaluation/metrics.py
 
-from Selecter import search_legal_docs
-from app.agents.consultant import get_consultant_response
 import json
+import statistics
+import sys
 import time
+from pathlib import Path
+
+# чтобы импорты app.* работали, даже если запускать прямо из папки evaluation
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from Selecter import search_legal_docs
-from app.nodes.analyst_node import make_analyst_node
+from app.llm import configured_llm
+from app.node.analyst_node import make_analyst_node
 from diagnostic_agents.diagnostician import diagnose
 
-#Ниже значения показателей, которые необходимо достичь
-# Ниже значения показателей, которые необходимо достичь
-TARGET_PRECISION = 90.0
-TARGET_RECALL = 85.0  
-TARGET_MAX_TIME = 20.0 
-TARGET_MAX_STEPS = 6   
-TARGET_CSAT = 4.5     
-TARGET_RESOLUTION = 80.0 
-TARGET_RECALL = 85.0
+# пути по умолчанию
+DEFAULT_CASES_PATH = ROOT / "evaluation" / "cases.jsonl"
+DEFAULT_OUTPUT_PATH = ROOT / "evaluation" / "pipeline_results.json"
+
+# целевые ориентиры (только для тех метрик, где порог имеет смысл)
+TARGET_RAG_RECALL = 85.0
+TARGET_ANALYST_PRECISION = 90.0
 TARGET_MAX_TIME = 20.0
-TARGET_MAX_STEPS = 6
-TARGET_CSAT = 4.5
-TARGET_RESOLUTION = 80.0
+TARGET_MAX_NODES = 6
+
+# фиксированное число узлов в этом оффлайн-прогоне: диагност -> селектор -> аналитик
+AGENT_NODES_COUNT = 3
 
 
-#ФУНКЦИЯ НИЖЕ НЕ БУДЕТ РАБОТАТЬ ПОКА АГЕНТ НЕ НАЧНЕТ ВОЗВРАЩАТЬ МАССИВ ИЗ НЕСКОЛЬКИХ СТАТЕЙ (не забудь пж поправить)
-# ФУНКЦИЯ НИЖЕ НЕ БУДЕТ РАБОТАТЬ ПОКА АГЕНТ НЕ НАЧНЕТ ВОЗВРАЩАТЬ МАССИВ ИЗ НЕСКОЛЬКИХ СТАТЕЙ (не забудь пж поправить)
+# достаем список статей из селектора (каждая статья — словарь с article_id, text и т.д.)
 def rag_search(user_message):
-    """Это функция для получения списка статей, которые выдал агент. Возвращает в виде массива."""
     result = search_legal_docs(user_message, n_results=5)
-@@ -23,69 +23,92 @@ def rag_search(user_message):
-        return [source_id] if source_id else []
+    if isinstance(result, list):
+        return result
     return []
 
-#Это заглушка фидбэка
 
-# Это заглушка фидбэка
-def mock_user_feedback():
-    """ИМИТАЦИЯ ОЦЕНКИ ПОЛЬЗОВАТЕЛЯ (поставьте 5 пжшки)"""
-    return 4
+# переводим doc_1, doc_2 обратно в tk_rf:142 по тем же правилам, что и в analyst.py
+def map_doc_ids(retrieved_docs):
+    doc_map = {}
+    valid_source_ids = set()
+    num = 1
+    for doc in retrieved_docs:
+        if not isinstance(doc, dict):
+            continue
+        text = doc.get("text")
+        if not isinstance(text, str) or text.strip() == "":
+            continue
+        source_id = f"doc_{num}"
+        valid_source_ids.add(source_id)
+        article_id = doc.get("article_id")
+        if article_id:
+            doc_map[source_id] = article_id
+        num += 1
+    return doc_map, valid_source_ids
 
 
-def run_evaluation(filepath="evaluation/cases.jsonl"):
-def run_evaluation(llm_json, filepath="evaluation/cases.jsonl"):
-    print("Запуск теста.\n\n")
-    
+# проверяем только непустые булевы и числовые факты (свободный текст не трогаем)
+def check_structured_facts(expected_facts, extracted_facts):
+    matched = 0
+    total = 0
+    for key, exp_val in expected_facts.items():
+        if exp_val is None:
+            continue
+        if isinstance(exp_val, bool):
+            total += 1
+            got_val = extracted_facts.get(key)
+            if isinstance(got_val, bool) and got_val == exp_val:
+                matched += 1
+        elif isinstance(exp_val, (int, float)):
+            total += 1
+            got_val = extracted_facts.get(key)
+            if not isinstance(got_val, bool) and isinstance(got_val, (int, float)):
+                if abs(got_val - exp_val) < 1e-6:
+                    matched += 1
+    return matched, total
 
-    analyst_node = make_analyst_node(llm_json)
 
-    total_cases = 0
-    
-    sum_precision = 0.0
-    sum_recall = 0.0
-    sum_generation_time = 0.0
-    sum_steps = 0
-    sum_csat = 0.0
-    resolved_cases_count = 0
-    
+# короткая проверка, достигнута ли цель
+def status(actual, target, is_less_better=False):
+    if is_less_better:
+        return "достигнут" if actual <= target else "не достигнут"
+    return "достигнут" if actual >= target else "не достигнут"
 
+
+# грузим кейсы из jsonl (если нужно быстро проверить, можно передать limit=2)
+def load_cases(filepath, limit=None):
+    cases = []
     with open(filepath, "r", encoding="utf-8") as f:
         for line in f:
-            case = json.loads(line.strip())
             line = line.strip()
             if not line:
                 continue
-            case = json.loads(line)
-            case_id = case.get("case_id", "Unknown")
-            query = case.get("user_message", "")
-            expected_sources = set(case.get("expected_sources", []))
-            
-            # Измерение полноты ответа
-            retrieved_sources = set(rag_search(query))
-            found_expected = expected_sources.intersection(retrieved_sources)
-            
-            case_recall = len(found_expected) / len(expected_sources) if expected_sources else 0.0
-            sum_recall += case_recall
-            
-            # Измерение скорости и количсетва шагов
+            cases.append(json.loads(line))
+            if limit is not None and len(cases) >= limit:
+                break
+    return cases
 
-            # Измерение скорости и количества шагов (Диагност -> Селектор -> Аналитик)
-            start_time = time.time()
-            bot_response = get_consultant_response(query)
 
-            diagnosis = diagnose(query, llm_json)
-            steps = 1
+def run_evaluation(
+    llm_json,
+    filepath=DEFAULT_CASES_PATH,
+    output_path=DEFAULT_OUTPUT_PATH,
+    limit=None,
+):
+    print("Запуск теста (диагност -> RAG -> аналитик, без консультанта).\n")
 
-            retrieved_sources = set(rag_search(query))
-            steps += 1
+    cases = load_cases(filepath, limit=limit)
+    if not cases:
+        print("Программа не обнаружила тесты.")
+        return None
 
-            state = {
-                "session_id": case_id,
-                "user_message": diagnosis.user_message,
-                "facts": diagnosis.known_facts.model_dump(),
-                "missing_facts": diagnosis.missing_facts,
-                "conflict_type": diagnosis.conflict_type.value if diagnosis.conflict_type else None,
-                "conflict_candidates": [c.value for c in diagnosis.conflict_candidates],
-                "questions": diagnosis.questions,
-                "warnings": diagnosis.warnings,
-                "retrieved_documents": [], 
-                "errors": [],
-            }
-            state.update(analyst_node(state))
-            steps += 1
+    # счетчики вызовов и ошибок внутри обертки над llm_json
+    call_tracker = {
+        "stage": "unknown",
+        "calls": 0,
+        "diagnostician_errors": 0,
+        "analyst_llm_errors": 0,
+    }
 
-            end_time = time.time()
-            
+    def tracked_llm(system_prompt, user_prompt):
+        call_tracker["calls"] += 1
+        try:
+            return llm_json(system_prompt, user_prompt)
+        except Exception:
+            if call_tracker["stage"] == "diagnostician":
+                call_tracker["diagnostician_errors"] += 1
+            elif call_tracker["stage"] == "analyst":
+                call_tracker["analyst_llm_errors"] += 1
+            raise
 
-            generation_time = end_time - start_time
-            sum_generation_time += generation_time
-            sum_steps += 1                                     #единичку заменим потом bot_response["dialog_steps"], пока считаем один кейс один ответ
-            
-            # Измерение точности ответа
-            cited_in_text = set(bot_response["cited_sources"])
-            sum_steps += steps
+    analyst_node = make_analyst_node(tracked_llm)
 
-            # Измерение полноты ответа
-            found_expected = expected_sources.intersection(retrieved_sources)
-            case_recall = len(found_expected) / len(expected_sources) if expected_sources else 0.0
-            sum_recall += case_recall
+    # общие накопители
+    total_cases = 0
+    sum_rag_recall = 0.0
+    sum_rag_precision = 0.0
+    rag_hit_count = 0
+    sum_analyst_recall = 0.0
+    sum_analyst_precision = 0.0
+    valid_links_cases = 0
 
-            # Измерение точности ответа (без документов от Selecter.py здесь [] или doc_1, doc_2...)
-            legal_analysis = state["legal_analysis"]
-            cited_in_text = set(legal_analysis["applicable_sources"])
-            if len(cited_in_text) > 0:
-                correct_citations = cited_in_text.intersection(expected_sources)
-                case_precision = len(correct_citations) / len(cited_in_text)
-            else:
-                case_precision = 0.0
-            sum_precision += case_precision
-            
-            # Измерение удовлетворенности
-            if bot_response and not bot_response.startswith("Пока я не могу"):
+    cls_exact_count = 0
+    cls_in_candidates_count = 0
+    struct_facts_matched = 0
+    struct_facts_total = 0
 
-            if legal_analysis["analysis_status"] == "ready_for_consultant":
-                resolved_cases_count += 1
-            sum_csat += mock_user_feedback()
-            
+    clarification_match_count = 0
+    ready_cases_count = 0
 
-            total_cases += 1
+    pipeline_times = []
+    llm_calls_list = []
+    retrieval_modes = set()
+    search_warnings = set()
 
-    if total_cases == 0:
-        print("Программа не обнаружила тесты.\n")
-        return
+    diag_error_cases = 0
+    rag_error_cases = 0
+    analyst_error_cases = 0
+    crashed_cases = 0
 
-    #Считаем среднее и переводим в проценты
-    # Считаем среднее и переводим в проценты
-    avg_precision = (sum_precision / total_cases) * 100
-    avg_recall = (sum_recall / total_cases) * 100
-    avg_time = sum_generation_time / total_cases
-@@ -95,7 +118,6 @@ def run_evaluation(filepath="evaluation/cases.jsonl"):
+    case_results = []
 
-    print("Итоги проверки:")
+    for case in cases:
+        case_id = case.get("case_id", "Unknown")
+        query = case.get("user_message", "")
+        expected_category = case.get("category")
+        expected_facts = case.get("known_facts") or {}
+        expected_sources = set(case.get("expected_sources") or [])
+        clarification_required = case.get("clarification_required")
 
-    #Общая функция для вывода результата, чтобы сто раз одно и то же не писать
-    def status(actual, target, is_less_better=False):
-        if is_less_better:
-            return "Показатель достигнут" if actual <= target else "Показатель не достигнут (эх жизнь моя жестянка)"
-@@ -108,4 +130,7 @@ def status(actual, target, is_less_better=False):
-    print(f"4. Удовлетворенность:   {avg_csat:.1f} / 5 (Цель: >= {TARGET_CSAT})    | {status(avg_csat, TARGET_CSAT)}")
-    print(f"   Доведено до решения: {resolution_rate:.1f}% (Цель: >= {TARGET_RESOLUTION}%) | {status(resolution_rate, TARGET_RESOLUTION)}")
-
-run_evaluation()
-
-if __name__ == "__main__":
-    # Вызов llm_json
-    # print(run_evaluation(llm_json))t(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        # сбрасываем счетчики перед новым кейсом
+        call_tracker["calls"] = 0
+        call_tracker["diagnostician_errors"] = 0
+        call_tracker["
